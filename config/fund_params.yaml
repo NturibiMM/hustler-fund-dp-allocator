@@ -1,0 +1,79 @@
+ # Parameterized configuration for the Hustler Fund Dual-Mandate Stochastic DP Allocator
+ # This YAML file defines all model, program, and solver parameters for the allocator.
+ # It is loaded by the main Python module: hustler_fund_dp_allocator.py
+
+project:
+  random_seed: 42
+  currency: "KES_Billions"
+  horizon_quarters: 16          # 4-year planning horizon (quarterly rebalancing)
+  discount_factor: 0.985        # Quarterly time discount factor (gamma)
+
+capital_grid:
+  initial_capital: 10.0         # KES 10.0B starting revolving pool
+  min_capital: 0.0              # Insolvency absorbing boundary
+  max_capital: 16.0             # Upper grid cap
+  n_grid_points: 65             # Discretization resolution; step size = (max_capital - min_capital) / (n_grid_points - 1) = (16.0 - 0.0) / (65 - 1) = 0.25 KES B
+  solvency_floor: 6.0           # Policy target floor (penalized if breached)
+
+dual_mandate_objective:
+  # Concave inclusion utility: U(N) = (N_effective)^eta
+  # Captures diminishing marginal social utility of additional borrowers reached
+  inclusion_concavity_eta: 0.65
+  solvency_penalty_lambda: 18.0 # Penalty weight per KES Billion below solvency_floor
+  terminal_wealth_weight: 2.5   # Terminal value V_T(W) reward for preserving the fund
+
+macro_regimes:
+  # 2-State Markov Chain: 0 = Normal, 1 = Stress
+  names: ["Normal", "Stress"]
+  transition_matrix:
+    - [0.88, 0.12]              # From Normal -> [Normal, Stress]
+    - [0.35, 0.65]              # From Stress -> [Normal, Stress]
+
+action_space:
+  grid_step: 0.10               # Allocation increments (10% steps on the simplex)
+  # Policy floors & caps to enforce mandate realism
+  min_personal_plus_group: 0.20 # At least 20% must go to Personal + Group lending (broad inclusion windows: programs targeting individual and group borrowers)
+  max_tbill_reserve: 0.50       # Cannot park more than 50% in T-Bills
+
+programs:
+  # Quarterly economic & inclusion parameters per lending window
+  # reach_per_billion: effective individuals reached (in 100,000s) per KES 1B lent
+  Personal:
+    quarterly_yield: 0.025      # Effective quarterly interest/fee yield on performing pool
+    admin_cost: 0.005           # Mobile-money disbursement & servicing cost
+    recovery_rate: 0.25         # Post-default recovery rate
+    reach_per_billion: 6.50     # Highest reach (~650k small-ticket borrowers per KES 1B)
+    default_rate:
+      Normal: {mean: 0.090, std: 0.025}
+      Stress: {mean: 0.180, std: 0.045}
+
+  Group:
+    quarterly_yield: 0.025
+    admin_cost: 0.004
+    recovery_rate: 0.45         # Social collateral / group accountability improves recovery
+    reach_per_billion: 2.20     # Medium-high reach (~220k chama members per KES 1B)
+    default_rate:
+      Normal: {mean: 0.035, std: 0.012}
+      Stress: {mean: 0.080, std: 0.025}
+
+  Bridge:
+    quarterly_yield: 0.030      # Higher performing yield on Category A/B repeat borrowers
+    admin_cost: 0.003
+    recovery_rate: 0.60
+    reach_per_billion: 0.80     # Lower reach (~80k screened MSME/repeat borrowers per KES 1B)
+    default_rate:
+      Normal: {mean: 0.012, std: 0.005}
+      Stress: {mean: 0.035, std: 0.012}
+
+  TBill_Reserve:
+    quarterly_yield: 0.030      # ~12% p.a. Kenyan 91-day T-Bill liquidity buffer
+    admin_cost: 0.0005
+    recovery_rate: 1.00
+    reach_per_billion: 0.00     # Pure capital stabilizer (zero direct inclusion reach)
+    default_rate:
+      Normal: {mean: 0.000, std: 0.000}
+      Stress: {mean: 0.000, std: 0.000}
+
+solver:
+  # Increasing n_quadrature_draws improves solution accuracy but increases computation time.
+  n_quadrature_draws: 400       # Monte Carlo draws per regime for Bellman expectation
